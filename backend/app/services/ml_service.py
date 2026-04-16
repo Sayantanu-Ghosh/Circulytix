@@ -77,22 +77,8 @@ class MLService:
         return False
 
     def _init_shap(self):
-        """Initialize SHAP explainers if available."""
-        if not HAS_SHAP or not self._loaded:
-            return
-
-        try:
-            # For XGBoost models
-            if self.model_type == "xgboost" and HAS_XGB:
-                if hasattr(self.stageA_model, 'estimators_'):
-                    # MultiOutputRegressor wraps individual models
-                    self.shap_explainer_A = [
-                        shap.TreeExplainer(est) for est in self.stageA_model.estimators_
-                    ]
-                self.shap_explainer_B = shap.TreeExplainer(self.stageB_model)
-            print("[OK] SHAP explainers initialized")
-        except Exception as e:
-            print(f"[WARN] Could not initialize SHAP explainers: {e}")
+        """Lazy initialization of SHAP to save startup time and memory on Render's free tier."""
+        print("[INFO] SHAP initialization deferred to first prediction to speed up boot.")
 
     @property
     def is_loaded(self) -> bool:
@@ -217,10 +203,21 @@ class MLService:
 
     def _compute_shap(self, X_A, X_B) -> Optional[Dict]:
         """Compute SHAP values if explainers are available."""
-        if not HAS_SHAP or self.shap_explainer_A is None:
+        if not HAS_SHAP:
             return None
 
         try:
+            # Lazy initialize SHAP explainers
+            if self.shap_explainer_A is None and self.model_type == "xgboost" and HAS_XGB:
+                if hasattr(self.stageA_model, 'estimators_'):
+                    self.shap_explainer_A = [
+                        shap.TreeExplainer(est) for est in self.stageA_model.estimators_
+                    ]
+                self.shap_explainer_B = shap.TreeExplainer(self.stageB_model)
+                print("[INFO] Lazily initialized SHAP explainers.")
+
+            if self.shap_explainer_A is None:
+                return None
             # Stage A SHAP
             shap_energy = self.shap_explainer_A[0].shap_values(X_A)[0].tolist()
             shap_water = self.shap_explainer_A[1].shap_values(X_A)[0].tolist()
