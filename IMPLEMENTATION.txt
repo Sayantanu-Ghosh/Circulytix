@@ -1,0 +1,603 @@
+================================================================================
+  CIRCULYTIX v2 — IMPLEMENTATION DOCUMENT
+  Advanced AI-Driven Circular Economy LCA & Material Flow Analysis Platform
+================================================================================
+
+Date:          April 2026
+Version:       2.0.0
+Repository:    https://github.com/Sayantanu-Ghosh/Circulytix
+Tech Stack:    FastAPI · Next.js · MongoDB · XGBoost · SHAP · NetworkX
+
+================================================================================
+  TABLE OF CONTENTS
+================================================================================
+
+  1. Project Overview
+  2. Architecture & Tech Stack
+  3. Completed Implementations
+     3.1  Backend — FastAPI REST API
+     3.2  Machine Learning Pipeline
+     3.3  Material Flow Analysis Engine
+     3.4  Monte Carlo Uncertainty Engine
+     3.5  Multi-Criteria Decision Analysis (TOPSIS)
+     3.6  Authentication & Security
+     3.7  Frontend — Next.js Application
+     3.8  DevOps & Deployment
+  4. API Endpoints Reference
+  5. Data Models & Schemas
+  6. Future Roadmap
+  7. How to Run
+
+================================================================================
+  1. PROJECT OVERVIEW
+================================================================================
+
+CircuLytix v2 is a production-grade, full-stack web application designed to
+predict and analyze the environmental impact of material flows in the metallurgy
+sector. It enables engineers and sustainability analysts to make data-driven
+decisions about circular economy strategies by providing:
+
+  • Explainable ML predictions (Energy, Water, CO2) via XGBoost + SHAP
+  • Stochastic uncertainty quantification via Monte Carlo simulations
+  • Graph-based Material Flow Analysis with mass-balance validation
+  • Multi-criteria scenario comparison using the TOPSIS algorithm
+  • Interactive, premium-quality web dashboards
+
+The platform evolved from a Flask-based prototype (v1) into a modern FARM stack
+(FastAPI + React/Next.js + MongoDB) architecture with asynchronous processing,
+JWT authentication, and containerized deployment.
+
+================================================================================
+  2. ARCHITECTURE & TECH STACK
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                            SYSTEM ARCHITECTURE                              │
+│                                                                             │
+│  ┌─────────────┐      ┌──────────────────┐      ┌───────────────────┐      │
+│  │  Next.js     │◄────►│   FastAPI         │◄────►│   MongoDB         │      │
+│  │  Frontend    │ HTTP │   Backend         │ Async│   (Motor Driver)  │      │
+│  │  (Port 3000) │      │   (Port 8000)     │      │   (Port 27017)    │      │
+│  └─────────────┘      └──────────────────┘      └───────────────────┘      │
+│         │                      │                                            │
+│         │              ┌──────┴──────────┐                                  │
+│         │              │                  │                                  │
+│         │      ┌───────▼──────┐  ┌───────▼──────┐                          │
+│         │      │  ML Service   │  │  MFA Engine   │                          │
+│         │      │  (XGBoost +   │  │  (NetworkX    │                          │
+│         │      │   SHAP)       │  │   Graphs)     │                          │
+│         │      └──────────────┘  └──────────────┘                          │
+│         │              │                                                    │
+│         │      ┌───────▼──────┐  ┌──────────────┐                          │
+│         │      │  Monte Carlo  │  │  MCDA/TOPSIS  │                          │
+│         │      │  Uncertainty  │  │  Engine       │                          │
+│         │      └──────────────┘  └──────────────┘                          │
+│         │                                                                   │
+│  ┌──────▼──────────────────────────────────────────────────────────────┐    │
+│  │  API Client (Axios) with JWT Interceptors                           │    │
+│  │  Auth Context (React Context API) for session management            │    │
+│  └─────────────────────────────────────────────────────────────────────┘    │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+Backend Layer:
+  - Language:     Python 3.10+
+  - Framework:    FastAPI (async, Pydantic v2 validation)
+  - Database:     MongoDB via Motor (async driver)
+  - ML:           XGBoost, Scikit-Learn, SHAP, NumPy, SciPy, Pandas
+  - Graph:        NetworkX (directed graph material flow modeling)
+  - Auth:         JWT (python-jose) + bcrypt password hashing
+  - Config:       Pydantic-Settings with .env support
+
+Frontend Layer:
+  - Framework:    Next.js 16 (App Router, React 19)
+  - Language:     TypeScript
+  - Styling:      TailwindCSS v4 + custom glassmorphic CSS
+  - HTTP Client:  Axios with JWT interceptors
+  - Charts:       Recharts, D3.js, Plotly.js
+  - State:        React Context API (AuthContext)
+
+Infrastructure:
+  - Containers:   Docker + Docker Compose (3-service stack)
+  - Database:     MongoDB 7 with volume persistence
+  - Networking:   Internal Docker bridge network
+
+================================================================================
+  3. COMPLETED IMPLEMENTATIONS
+================================================================================
+
+────────────────────────────────────────────────────────────────────────────────
+  3.1  BACKEND — FASTAPI REST API
+────────────────────────────────────────────────────────────────────────────────
+
+  File: backend/app/main.py
+
+  • Application lifecycle management via FastAPI lifespan events
+    - MongoDB connection established on startup (async)
+    - ML model bundle loaded into memory on startup
+    - Graceful shutdown with connection cleanup
+  • CORS middleware configured for frontend origins
+  • 7 API routers registered under /api/v1 prefix:
+    - Health, Auth, Predict, History, Simulate, MFA, Scenarios
+  • Swagger/OpenAPI documentation auto-generated at /docs
+  • ReDoc alternative at /redoc
+
+  File: backend/app/core/config.py
+
+  • Pydantic-Settings based configuration (BaseSettings)
+  • Environment variable loading from .env file
+  • Configurable parameters:
+    - Application metadata (name, version, debug mode)
+    - MongoDB connection URL and database name
+    - JWT secret key, algorithm, token expiry duration
+    - CORS allowed origins
+    - ML model bundle path
+    - Monte Carlo simulation count (default: 1000)
+
+  File: backend/app/core/database.py
+
+  • Async MongoDB connection module using Motor (AsyncIOMotorClient)
+  • Connection verification via admin.command("ping")
+  • Global client and database singleton pattern
+  • Helper functions: get_database(), get_collection(name)
+  • Graceful degradation if MongoDB is unavailable
+
+────────────────────────────────────────────────────────────────────────────────
+  3.2  MACHINE LEARNING PIPELINE
+────────────────────────────────────────────────────────────────────────────────
+
+  File: backend/app/ml/train_xgboost.py
+
+  Training Script — Two-Stage XGBoost Model:
+
+  • Dataset:  Metallurgy LCI dataset (CSV) with 5 input features and 3 targets
+  • Feature Engineering:
+    - recycled_ratio = secondary_content / 100
+    - pri_eff = primary_content × production_efficiency / 100
+    - log_dist = log1p(transport_distance_km)
+  • Stage A — Predicts Energy (log1p-transformed) + Water simultaneously
+    - MultiOutputRegressor wrapping XGBRegressor
+    - Hyperparameters: 200 estimators, max_depth=8, lr=0.05, hist tree method
+    - Regularization: L1 (alpha=0.1), L2 (lambda=1.0)
+    - Subsampling: 80% rows, 80% columns per tree
+  • Stage B — Predicts CO₂ (log1p-transformed) using Stage A's energy output
+    - Single XGBRegressor with identical hyperparameters
+    - Takes predicted energy as an additional feature (cascaded architecture)
+  • Evaluation Metrics: R², MAE, RMSE, MAE-based accuracy, R²-based accuracy
+  • Output: Serialized model bundle (joblib, compressed) with:
+    - Both trained models (Stage A + Stage B)
+    - Feature lists for each stage
+    - Training metrics and metadata
+    - Model type identifier ("xgboost" or "histgradientboosting" fallback)
+  • Fallback: Automatically uses HistGradientBoostingRegressor if XGBoost
+    is not installed
+
+  File: backend/app/services/ml_service.py
+
+  ML Inference Service (Singleton Pattern):
+
+  • Model Loading:
+    - Searches multiple paths for model bundle (.joblib)
+    - Falls back to legacy Circulytix prototype model if XGBoost bundle missing
+    - Initializes SHAP TreeExplainers for each model stage
+  • Feature Computation:
+    - compute_engineered_features() replicates training pipeline transformations
+    - Handles primary/secondary content auto-linking (sum to 100%)
+    - Applies safe defaults for missing parameters
+  • Two-Stage Prediction:
+    - Stage A: Predict energy (expm1 inverse transform) and water
+    - Stage B: Predict CO₂ using Stage A energy as cascaded input
+    - Scale results to user-specified functional unit
+  • Baseline Comparison:
+    - Automatically computes 100% primary-only baseline for comparison
+    - Returns percentage reduction for each environmental metric
+  • SHAP Explainability:
+    - Per-feature SHAP values for energy, water, and CO₂
+    - Base values (expected model output) for each target
+    - Feature importance visualization data
+  • Recommendation Engine:
+    - Generates actionable sustainability recommendations based on input values
+    - Compares to baseline to quantify CO₂ and energy reductions
+    - Context-aware suggestions (recycled content, efficiency, transport, EoL)
+  • Data Provenance:
+    - MD5 input hash for prediction traceability
+    - Model version tracking, confidence scores, timestamps
+
+────────────────────────────────────────────────────────────────────────────────
+  3.3  MATERIAL FLOW ANALYSIS ENGINE
+────────────────────────────────────────────────────────────────────────────────
+
+  File: backend/app/services/mfa_engine.py
+
+  NetworkX-Based Directed Graph Model:
+
+  • Graph Construction:
+    - 10 lifecycle nodes: Raw Material → Transport → Processing → Product →
+      Use Phase → End of Life → Recycling → Recovered / Waste
+    - Each node typed (source, process, product, sink, output) with stage index
+    - 11 directed edges representing material flows with mass weights (kg)
+  • Mass-Balance Computations:
+    - primary_mass = FU × (primary_content / 100)
+    - secondary_mass = FU × (secondary_content / 100)
+    - product_output = (primary + secondary) × efficiency
+    - processing_waste = (primary + secondary) × (1 - efficiency)
+    - recycled_mass = product_output × EoL_recycling_rate
+    - recovered_mass = recycled_mass × 0.85 (recovery yield)
+    - final_waste = EoL_waste + processing_waste + recycling_losses
+  • Mass-Balance Validation:
+    - Validates inflow = outflow at every process node (0.01 kg tolerance)
+    - Returns per-node validation results and overall pass/fail status
+  • Circularity Metrics (5 KPIs computed):
+    - Material Circularity Index (MCI): 1 - (virgin / total_flow)
+    - Recycled Content %: secondary_mass / total_input × 100
+    - Recovery Rate %: recovered_mass / product_output × 100
+    - Waste Diversion %: (input - waste) / input × 100
+    - Process Efficiency %: product_output / total_input × 100
+  • API Response: Serialized nodes, edges (with weights), mass-balance
+    validation, circularity metrics, and flow summary
+
+────────────────────────────────────────────────────────────────────────────────
+  3.4  MONTE CARLO UNCERTAINTY ENGINE
+────────────────────────────────────────────────────────────────────────────────
+
+  File: backend/app/services/monte_carlo.py
+
+  Stochastic Simulation for Prediction Uncertainty:
+
+  • Methodology:
+    - N stochastic simulations (default: 1000, configurable up to 10,000)
+    - Each simulation perturbs inputs with Gaussian noise (σ = value × uncertainty%)
+    - Clamping to physical bounds (0-100% for percentages, 0+ for distances)
+    - Primary + secondary content normalized to sum to 100% after perturbation
+  • Uncertainty Bands (per environmental metric — energy, water, CO₂):
+    - P5, P25, P50 (median), P75, P95 percentile values
+    - Mean and standard deviation
+  • Error Handling:
+    - Failed simulations fall back to base prediction values
+    - ML model availability check before simulation start
+  • Output: Full confidence interval data for frontend box-plot visualization
+
+────────────────────────────────────────────────────────────────────────────────
+  3.5  MULTI-CRITERIA DECISION ANALYSIS (TOPSIS)
+────────────────────────────────────────────────────────────────────────────────
+
+  File: backend/app/services/mcda_engine.py
+
+  TOPSIS Algorithm Implementation:
+
+  • Full TOPSIS (Technique for Order of Preference by Similarity to Ideal
+    Solution) implementation per Hwang & Yoon (1981):
+    - Step 1: Construct normalized decision matrix (vector normalization)
+    - Step 2: Apply user-defined or default criteria weights
+    - Step 3: Determine positive-ideal and negative-ideal solutions
+    - Step 4: Calculate Euclidean distances to ideal/anti-ideal
+    - Step 5: Compute closeness coefficient (TOPSIS score)
+  • Criteria Configuration:
+    - CO₂ emissions (minimize, default weight: 0.25)
+    - Energy consumption (minimize, default weight: 0.25)
+    - Water consumption (minimize, default weight: 0.25)
+    - Material circularity (maximize, default weight: 0.25)
+    - User-customizable weights (auto-normalized to sum = 1.0)
+  • Scenario Pipeline:
+    - Each scenario runs through the ML prediction engine independently
+    - Results aggregated into decision matrix
+    - Ranked by TOPSIS closeness coefficient (descending)
+  • Analysis Output:
+    - Ranked list with TOPSIS scores, raw metrics, normalized scores
+    - Best/worst scenario identification
+    - Dominant criterion analysis
+    - Human-readable summary with differentiation quality assessment
+
+────────────────────────────────────────────────────────────────────────────────
+  3.6  AUTHENTICATION & SECURITY
+────────────────────────────────────────────────────────────────────────────────
+
+  File: backend/app/core/security.py
+  File: backend/app/routes/auth.py
+
+  JWT-Based Authentication System:
+
+  • Password Security:
+    - bcrypt hashing with 12-round salt (hash_password)
+    - Constant-time comparison via bcrypt.checkpw (verify_password)
+  • JWT Token Management:
+    - Token creation with configurable expiry (default: 24 hours)
+    - HS256 algorithm signing via python-jose
+    - Token decode with automatic expiry validation
+    - OAuth2PasswordBearer scheme for FastAPI dependency injection
+  • User Management Endpoints:
+    - POST /api/v1/auth/register — Create account, return JWT
+    - POST /api/v1/auth/login — Authenticate, return JWT
+    - GET /api/v1/auth/me — Get authenticated user profile
+  • Security Features:
+    - Duplicate email detection (HTTP 409)
+    - Sensitive field stripping (hashed_password removed from responses)
+    - MongoDB ObjectId → string serialization
+    - Automatic 401 redirect on expired/invalid tokens (frontend interceptor)
+
+  File: frontend/src/context/AuthContext.tsx
+
+  • React Context for auth state management
+  • Token persistence in localStorage
+  • Auto-login on page refresh via stored token
+  • Protected route enforcement (redirect to /auth/login)
+
+────────────────────────────────────────────────────────────────────────────────
+  3.7  FRONTEND — NEXT.JS APPLICATION
+────────────────────────────────────────────────────────────────────────────────
+
+  Framework: Next.js 16 (App Router), React 19, TypeScript
+
+  Pages Implemented:
+
+  (a) Landing Page (src/app/page.tsx)
+      - Entry point with redirect to login/dashboard
+
+  (b) Login Page (src/app/auth/login/page.tsx)
+      - Email/password form with validation
+      - JWT token storage on success
+      - Redirect to dashboard
+
+  (c) Registration Page (src/app/auth/register/page.tsx)
+      - Full name, email, password fields
+      - Auto-login after registration
+      - Link to login page
+
+  (d) Prediction Dashboard (src/app/dashboard/page.tsx)
+      - Five interactive sliders for material parameters:
+        • Primary Content (%)
+        • Secondary/Recycled Content (%)
+        • Transport Distance (km)
+        • Production Efficiency (%)
+        • End-of-Life Recycling Rate (%)
+      - Functional unit (kg) numeric input
+      - "Run Prediction" button triggers parallel API calls:
+        • Prediction + Monte Carlo + MFA simultaneously
+      - Results Panel with 4 metric cards (Energy, Water, CO₂, Circularity)
+      - Three-tab view:
+        1. Results & Insights: AI recommendations + baseline comparison +
+           SHAP feature importance bar chart
+        2. Uncertainty: Monte Carlo box-plot visualization with P5/P50/P95
+        3. Material Flow: Edge-list visualization with mass weights, mass-
+           balance validation badge, circularity metrics grid
+
+  (e) Scenario Comparison (src/app/scenarios/page.tsx)
+      - Add/remove up to 5 scenarios with named configurations
+      - Per-scenario sliders: recycled %, efficiency, EoL recycling, transport
+      - TOPSIS comparison button
+      - Results: Ranked list with scores, raw metrics, winner badge
+      - Analysis summary paragraph
+
+  (f) Prediction History (src/app/history/page.tsx)
+      - Paginated list of past predictions (20 per page)
+      - Columns: Date, Energy, CO₂, Circularity
+      - Delete individual predictions
+      - Empty state with redirect to dashboard
+
+  Shared Components:
+
+  (g) Sidebar (src/components/Sidebar.tsx)
+      - Navigation: Dashboard, Scenarios, History
+      - User info display
+      - Logout functionality
+
+  (h) API Client (src/lib/api.ts)
+      - Axios instance with base URL from environment
+      - JWT token auto-attachment interceptor
+      - 401 response interceptor (auto-redirect to login)
+      - Typed API modules: authAPI, predictAPI, simulateAPI, mfaAPI,
+        scenariosAPI, historyAPI
+
+  Design System:
+  - Dark theme with glassmorphic card design
+  - Gradient text effects (cyan-to-purple)
+  - Smooth fade-in animations
+  - Custom slider styling with accent colors
+  - Responsive grid layouts
+  - Loading spinners and error states
+
+────────────────────────────────────────────────────────────────────────────────
+  3.8  DEVOPS & DEPLOYMENT
+────────────────────────────────────────────────────────────────────────────────
+
+  Docker Compose (docker-compose.yml):
+  - 3-service architecture: MongoDB → Backend → Frontend
+  - Dependency chain with health checks (MongoDB ping)
+  - Volume persistence for MongoDB data
+  - Internal bridge network (circulytix-net)
+  - Restart policy: unless-stopped
+
+  Backend Dockerfile:
+  - Python 3.12 slim base image
+  - Non-root user execution
+  - Requirements installed in isolated layer
+  - Uvicorn server on port 8000
+
+  Frontend Dockerfile:
+  - Node.js 20 Alpine base
+  - Multi-stage build (install → build → run)
+  - Next.js standalone output mode
+  - Port 3000 exposed
+
+  Environment Configuration:
+  - .env.example with all configurable variables
+  - Secrets via JWT_SECRET_KEY environment variable
+  - CORS origins configurable per environment
+  - API base URL configurable via NEXT_PUBLIC_API_URL
+
+================================================================================
+  4. API ENDPOINTS REFERENCE
+================================================================================
+
+  Base URL: http://localhost:8000/api/v1
+
+  ┌─────────┬────────────────────────┬─────────────────────────────────────────┐
+  │ Method  │ Endpoint               │ Description                             │
+  ├─────────┼────────────────────────┼─────────────────────────────────────────┤
+  │ GET     │ /health                │ Health check (DB + model status)        │
+  ├─────────┼────────────────────────┼─────────────────────────────────────────┤
+  │ POST    │ /auth/register         │ Create new user account                 │
+  │ POST    │ /auth/login            │ Authenticate and get JWT token          │
+  │ GET     │ /auth/me               │ Get authenticated user profile    [JWT] │
+  ├─────────┼────────────────────────┼─────────────────────────────────────────┤
+  │ POST    │ /predict               │ Run LCI prediction with SHAP     [JWT] │
+  │ GET     │ /predict/model-info    │ Get ML model metadata                   │
+  ├─────────┼────────────────────────┼─────────────────────────────────────────┤
+  │ GET     │ /history               │ List prediction history (paginated)[JWT]│
+  │ GET     │ /history/{id}          │ Get single prediction detail      [JWT] │
+  │ DELETE  │ /history/{id}          │ Delete a prediction record        [JWT] │
+  ├─────────┼────────────────────────┼─────────────────────────────────────────┤
+  │ POST    │ /simulate              │ Run Monte Carlo simulation        [JWT] │
+  ├─────────┼────────────────────────┼─────────────────────────────────────────┤
+  │ GET     │ /mfa/graph             │ Get material flow graph + metrics       │
+  ├─────────┼────────────────────────┼─────────────────────────────────────────┤
+  │ POST    │ /scenarios/compare     │ TOPSIS multi-scenario comparison  [JWT] │
+  └─────────┴────────────────────────┴─────────────────────────────────────────┘
+
+  [JWT] = Requires Bearer token in Authorization header
+
+================================================================================
+  5. DATA MODELS & SCHEMAS (Pydantic v2)
+================================================================================
+
+  PredictionInput:
+    - primary_content         float (0-100%)
+    - secondary_content       float (0-100%)
+    - transport_distance_km   float (≥0)
+    - production_efficiency   float (0-100%)
+    - end_of_life_recycling   float (0-100%)
+
+  EnvironmentalMetrics:
+    - energy_kwh              float
+    - water_l                 float
+    - co2_kg                  float
+
+  PredictionResponse:
+    - prediction_id           string (MongoDB ObjectId)
+    - per_1000kg              EnvironmentalMetrics
+    - scaled_to_fu            EnvironmentalMetrics
+    - material_circularity_pct float
+    - baseline_per_1000kg     EnvironmentalMetrics (optional)
+    - baseline_scaled_to_fu   EnvironmentalMetrics (optional)
+    - shap_values             ShapValues (optional)
+    - recommendations         { key_insight, next_step }
+    - provenance              ProvenanceMetadata
+    - inputs_used             dict
+
+  UncertaintyBand:
+    - p5, p25, p50, p75, p95  float (percentile values)
+    - mean, std               float (distribution statistics)
+
+  ScenarioScore:
+    - name                    string
+    - rank                    int
+    - topsis_score            float (0-1 closeness coefficient)
+    - normalized_scores       dict per criterion
+    - raw_metrics             dict per criterion
+
+  UserCreate / UserLogin / UserResponse / TokenResponse:
+    - Standard JWT auth models with email, password, full_name, timestamps
+
+================================================================================
+  6. FUTURE ROADMAP
+================================================================================
+
+  Phase 1 — Enhanced Visualizations
+  ────────────────────────────────────────
+  [ ] Interactive Sankey diagram for material flows (D3.js/Plotly)
+  [ ] SHAP waterfall/beeswarm charts for explainability
+  [ ] Real-time Monte Carlo distribution histograms
+  [ ] Radar chart for multi-criteria scenario comparison
+  [ ] Time-series trend analysis on historical predictions
+
+  Phase 2 — Advanced ML & Data Pipeline
+  ────────────────────────────────────────
+  [ ] Brightway2 LCA framework integration for standardized impact assessment
+  [ ] ODYM (Open Dynamic Material Systems Model) for dynamic MFA
+  [ ] Automated ETL pipeline for LCI database ingestion (EcoInvent, USLCI)
+  [ ] Hyperparameter tuning via Optuna with cross-validation
+  [ ] Model A/B testing and version management
+  [ ] Feature store for computed features
+  [ ] Automated model retraining on new data ingestion
+
+  Phase 3 — Production Hardening
+  ────────────────────────────────────────
+  [ ] Role-based access control (RBAC): Admin, Analyst, Viewer roles
+  [ ] Rate limiting on prediction endpoints
+  [ ] Redis caching for repeated predictions (keyed by input hash)
+  [ ] API key authentication for programmatic access
+  [ ] Comprehensive backend test suite (pytest + httpx)
+  [ ] Frontend unit tests (Jest + React Testing Library)
+  [ ] CI/CD pipeline (GitHub Actions: lint → test → build → deploy)
+  [ ] Health check dashboard with uptime monitoring
+
+  Phase 4 — Data & Reporting
+  ────────────────────────────────────────
+  [ ] PDF/CSV export for prediction reports and scenario comparisons
+  [ ] Batch prediction upload (CSV → bulk prediction API)
+  [ ] Prediction comparison (overlay multiple predictions)
+  [ ] Custom dashboard builder with draggable widgets
+  [ ] Audit trail logging for compliance tracking
+  [ ] Email notification for completed batch simulations
+
+  Phase 5 — Scalability & Integrations
+  ────────────────────────────────────────
+  [ ] Kubernetes deployment with Helm charts
+  [ ] WebSocket-based real-time Monte Carlo progress updates
+  [ ] Celery task queue for long-running simulations (>5000 iterations)
+  [ ] External API integrations:
+      - EcoInvent v3 database connector
+      - OpenLCA JSON-LD import/export
+      - GreenDelta ILCD format support
+  [ ] Multi-tenant architecture with organization workspaces
+  [ ] GraphQL API layer for flexible frontend queries
+
+  Phase 6 — Advanced Analytics
+  ────────────────────────────────────────
+  [ ] Sensitivity analysis: Tornado/spider plots for input sensitivity
+  [ ] Pareto frontier optimization for multi-objective trade-offs
+  [ ] Bayesian optimization for optimal material mix discovery
+  [ ] Natural language insights via LLM integration
+  [ ] What-if scenario builder with constraint satisfaction
+  [ ] Supply chain network optimization
+
+================================================================================
+  7. HOW TO RUN
+================================================================================
+
+  Prerequisites:
+    - Python 3.10+
+    - Node.js 20+
+    - MongoDB (running locally or as a service)
+
+  Backend Setup:
+  ──────────────
+    cd backend
+    python -m venv venv
+    .\venv\Scripts\activate        # Windows
+    pip install -r requirements.txt
+
+    # Train the ML model (first time only):
+    python -m app.ml.train_xgboost
+
+    # Start the API server:
+    uvicorn app.main:app --reload --port 8000
+
+  Frontend Setup:
+  ───────────────
+    cd frontend
+    npm install
+    npm run dev
+
+  Docker Setup (Alternative):
+  ───────────────────────────
+    cp .env.example .env
+    docker-compose up --build
+
+  Access:
+    - Frontend:    http://localhost:3000
+    - API Docs:    http://localhost:8000/docs
+    - ReDoc:       http://localhost:8000/redoc
+
+================================================================================
+  END OF DOCUMENT
+================================================================================
