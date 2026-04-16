@@ -1,0 +1,22 @@
+# Render.com Blueprint — CircuLytix Backend
+# https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: circulytix-api
+    runtime: python
+    region: oregon
+    plan: free
+    rootDir: backend
+    buildCommand: chmod +x build.sh && ./build.sh
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: MONGODB_URL
+        sync: false  # Set manually in Render dashboard
+      - key: MONGODB_DB_NAME
+        value: circulytix
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false  # Set to your Vercel frontend URL
+      - key: PYTHON_VERSION
+        value: "3.12.3"
